@@ -1,5 +1,6 @@
 ﻿using System.Reflection;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Domain.Entities;
 using Domain.ValueObjects;
@@ -8,8 +9,9 @@ namespace Infrastructure.Data
 {
     /// <summary>
     /// Ana database context. Remote DHCP server verilerinin local replica'sını yönetir.
+    /// ASP.NET Identity entegrasyonu ile INT primary key user management.
     /// </summary>
-    public class ApplicationDbContext : IdentityDbContext
+    public class ApplicationDbContext : IdentityDbContext<AppUser, AppRole, int, IdentityUserClaim<int>, IdentityUserRole<int>, IdentityUserLogin<int>, IdentityRoleClaim<int>, IdentityUserToken<int>>
     {
         public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : base(options)
         {
@@ -20,10 +22,73 @@ namespace Infrastructure.Data
         public DbSet<Scope> Scopes { get; set; }
         public DbSet<Reservation> Reservations { get; set; }
         public DbSet<Lease> Leases { get; set; }
+        public DbSet<AuditLog> AuditLogs { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            // Identity tabloları için özel tablo adları
+            modelBuilder.Entity<AppUser>().ToTable("Users");
+            modelBuilder.Entity<AppRole>().ToTable("Roles");
+            modelBuilder.Entity<IdentityUserRole<int>>().ToTable("UserRoles");
+            modelBuilder.Entity<IdentityUserClaim<int>>().ToTable("UserClaims");
+            modelBuilder.Entity<IdentityUserLogin<int>>().ToTable("UserLogins");
+            modelBuilder.Entity<IdentityRoleClaim<int>>().ToTable("RoleClaims");
+            modelBuilder.Entity<IdentityUserToken<int>>().ToTable("UserTokens");
+
+
+            // AppUser configuration
+            modelBuilder.Entity<AppUser>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Id).ValueGeneratedOnAdd();
+                entity.Property(e => e.FirstName).HasMaxLength(100);
+                entity.Property(e => e.LastName).HasMaxLength(100);
+                entity.Property(e => e.Department).HasMaxLength(100);
+                entity.Property(e => e.Notes).HasMaxLength(1000);
+                entity.Property(e => e.AssignedScopeIds).HasMaxLength(2000);
+
+                entity.HasIndex(e => e.Email).IsUnique();
+                entity.HasIndex(e => e.IsActive);
+            });
+
+            // AppRole configuration
+            modelBuilder.Entity<AppRole>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Id).ValueGeneratedOnAdd();
+                entity.Property(e => e.Description).HasMaxLength(500);
+                entity.HasIndex(e => e.IsSystemRole);
+            });
+
+            // AuditLog configuration
+            modelBuilder.Entity<AuditLog>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Id).ValueGeneratedOnAdd();
+                entity.Property(e => e.UserId).IsRequired(false); // Nullable INT
+                entity.Property(e => e.UserEmail).IsRequired().HasMaxLength(256);
+                entity.Property(e => e.Action).IsRequired().HasMaxLength(100);
+                entity.Property(e => e.EntityType).HasMaxLength(100);
+                entity.Property(e => e.EntityId).HasMaxLength(100);
+                entity.Property(e => e.Details).HasColumnType("nvarchar(max)");
+                entity.Property(e => e.IPAddress).HasMaxLength(45);
+                entity.Property(e => e.UserAgent).HasMaxLength(500);
+                entity.Property(e => e.ErrorMessage).HasMaxLength(1000);
+
+                // Foreign Key relationship (INT)
+                entity.HasOne(e => e.User)
+                    .WithMany(u => u.AuditLogs)
+                    .HasForeignKey(e => e.UserId)
+                    .OnDelete(DeleteBehavior.SetNull); // User silinirse log'lar kalır
+
+                // Indexes for performance
+                entity.HasIndex(e => e.UserId);
+                entity.HasIndex(e => e.Action);
+                entity.HasIndex(e => e.Timestamp);
+                entity.HasIndex(e => new { e.EntityType, e.EntityId });
+            });
 
             // DhcpServer configuration
             modelBuilder.Entity<DhcpServer>(entity =>
