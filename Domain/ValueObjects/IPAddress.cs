@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Net;
+using Common.Exceptions;
 
 namespace Domain.ValueObjects
 {
@@ -14,8 +15,18 @@ namespace Domain.ValueObjects
 
         private IPAddress(string value)
         {
+            if (string.IsNullOrWhiteSpace(value))
+                throw new ValueObjectValidationException(
+                    nameof(IPAddress),
+                    value ?? "null",
+                    "IP adresi boş olamaz");
+
             if (!IsValidIPAddress(value))
-                throw new ArgumentException($"Geçersiz IP adresi formatı: {value}");
+                throw new ValueObjectValidationException(
+                    nameof(IPAddress),
+                    value,
+                    $"Geçersiz IP adresi formatı: {value}. Geçerli format örneği: 192.168.1.100");
+
             Value = value;
         }
 

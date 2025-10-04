@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using Common.Exceptions;
 
 namespace Domain.ValueObjects
 {
@@ -14,8 +15,18 @@ namespace Domain.ValueObjects
 
         private MACAddress(string value)
         {
+            if (string.IsNullOrWhiteSpace(value))
+                throw new ValueObjectValidationException(
+                    nameof(MACAddress),
+                    value ?? "null",
+                    "MAC adresi boş olamaz");
+
             if (!IsValidMACAddress(value))
-                throw new ArgumentException($"Geçersiz MAC adresi formatı: {value}");
+                throw new ValueObjectValidationException(
+                    nameof(MACAddress),
+                    value,
+                    $"Geçersiz MAC adresi formatı: {value}. Geçerli format örnekleri: 00:11:22:33:44:55 veya 00-11-22-33-44-55");
+
             Value = NormalizeFormat(value);
         }
 
