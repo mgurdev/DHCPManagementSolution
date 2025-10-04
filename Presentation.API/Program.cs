@@ -1,9 +1,15 @@
 using Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
 using Presentation.API.Middleware;
 using Serilog;
 using Domain.Entities;
+using Application.Interfaces;
+using Infrastructure.Services;
+using Common.Models;
+using System.Text;
 
 // Serilog configuration (en baþta, diðer her þeyden önce)
 Log.Logger = new LoggerConfiguration()
@@ -32,7 +38,45 @@ try
     // Add services to the container.
     builder.Services.AddControllers();
     builder.Services.AddEndpointsApiExplorer();
-    builder.Services.AddSwaggerGen();
+    // builder.Services.AddSwaggerGen();
+    builder.Services.AddSwaggerGen(c =>
+    {
+        c.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo
+        {
+            Title = "Presentation.API",
+            Version = "v1"
+        });
+
+        // JWT Bearer Auth
+        c.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+        {
+            Name = "Authorization",
+            Type = Microsoft.OpenApi.Models.SecuritySchemeType.ApiKey,
+            Scheme = "Bearer",
+            BearerFormat = "JWT",
+            In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+            Description = "JWT Authorization header using the Bearer scheme. Example: 'Bearer {your token}'"
+        });
+
+        c.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+    {
+        {
+            new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+            {
+                Reference = new Microsoft.OpenApi.Models.OpenApiReference
+                {
+                    Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme,
+                    Id = "Bearer"
+                }
+            },
+            Array.Empty<string>()
+        }
+    });
+    });
+
+
+    // Configuration bindings
+    builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("Jwt"));
 
     // Database configuration
     builder.Services.AddDbContext<ApplicationDbContext>(options =>
@@ -48,7 +92,7 @@ try
         }
     });
 
-    // Identity configuration (INT generic types ile)
+    // Identity configuration
     builder.Services.AddIdentity<AppUser, AppRole>(options =>
     {
         // Password settings
@@ -76,6 +120,54 @@ try
     .AddEntityFrameworkStores<ApplicationDbContext>()
     .AddDefaultTokenProviders();
 
+    // JWT Authentication
+    var jwtSettings = builder.Configuration.GetSection("Jwt").Get<JwtSettings>();
+    builder.Services.AddAuthentication(options =>
+    {
+        options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+        options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+        options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
+    })
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSettings!.Key)),
+            ValidateIssuer = true,
+            ValidIssuer = jwtSettings.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwtSettings.Audience,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.Zero,
+            RequireExpirationTime = true
+        };
+
+        options.Events = new JwtBearerEvents
+        {
+            OnAuthenticationFailed = context =>
+            {
+                Log.Warning("JWT Authentication failed: {Error}", context.Exception.Message);
+                return Task.CompletedTask;
+            },
+            OnTokenValidated = context =>
+            {
+                Log.Debug("JWT Token validated for user: {User}", context.Principal?.Identity?.Name);
+                return Task.CompletedTask;
+            }
+        };
+    });
+
+    // Authorization
+    builder.Services.AddAuthorization(options =>
+    {
+        options.AddPolicy("AdminOnly", policy => policy.RequireRole("Admin"));
+        options.AddPolicy("AdminOrViewer", policy => policy.RequireRole("Admin", "Viewer"));
+    });
+
+    // Application services
+    builder.Services.AddScoped<IJwtService, JwtService>();
+
     var app = builder.Build();
 
     // Configure the HTTP request pipeline.
@@ -94,7 +186,7 @@ try
 
     app.UseHttpsRedirection();
 
-    // Authentication & Authorization
+    // Authentication & Authorization (sýra önemli!)
     app.UseAuthentication();
     app.UseAuthorization();
 
