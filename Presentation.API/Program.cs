@@ -159,10 +159,36 @@ try
     });
 
     // Authorization
+    // Authorization policies (existing kýsmý geniþlet)
     builder.Services.AddAuthorization(options =>
     {
-        options.AddPolicy("AdminOnly", policy => policy.RequireRole("Admin"));
-        options.AddPolicy("AdminOrViewer", policy => policy.RequireRole("Admin", "Viewer"));
+        // Basic role policies
+        options.AddPolicy("AdminOnly", policy =>
+            policy.RequireRole("Admin"));
+
+        options.AddPolicy("AdminOrViewer", policy =>
+            policy.RequireRole("Admin", "Viewer"));
+
+        // Scope-based policies (future implementation)
+        options.AddPolicy("ScopeManagement", policy =>
+            policy.RequireRole("Admin").RequireClaim("assignedScopeIds"));
+
+        // DHCP-specific policies
+        options.AddPolicy("CreateReservation", policy =>
+            policy.RequireRole("Admin"));
+
+        options.AddPolicy("DeleteReservation", policy =>
+            policy.RequireRole("Admin"));
+
+        options.AddPolicy("ViewLogs", policy =>
+            policy.RequireRole("Admin"));
+
+        options.AddPolicy("UserManagement", policy =>
+            policy.RequireRole("Admin"));
+
+        // Read-only operations (Admin + Viewer)
+        options.AddPolicy("ViewData", policy =>
+            policy.RequireRole("Admin", "Viewer"));
     });
 
     // Application services
