@@ -9,8 +9,11 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi.Models;
+using Presentation.API.Filters;
 using Presentation.API.Middleware;
 using Serilog;
+using System.Reflection;
 using System.Text;
 
 // Serilog configuration (en baþta, diðer her þeyden önce)
@@ -40,42 +43,58 @@ try
     // Add services to the container.
     builder.Services.AddControllers();
     builder.Services.AddEndpointsApiExplorer();
-    // builder.Services.AddSwaggerGen();
-    builder.Services.AddSwaggerGen(c =>
-    {
-        c.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo
-        {
-            Title = "Presentation.API",
-            Version = "v1"
-        });
 
-        // JWT Bearer Auth
-        c.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
-        {
-            Name = "Authorization",
-            Type = Microsoft.OpenApi.Models.SecuritySchemeType.ApiKey,
-            Scheme = "Bearer",
-            BearerFormat = "JWT",
-            In = Microsoft.OpenApi.Models.ParameterLocation.Header,
-            Description = "JWT Authorization header using the Bearer scheme. Example: 'Bearer {your token}'"
-        });
-
-        c.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+    // Enhanced Swagger configuration (existing builder.Services.AddSwaggerGen() yerine)
+    builder.Services.AddSwaggerGen(options =>
     {
+        options.SwaggerDoc("v1", new OpenApiInfo
         {
-            new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+            Title = "DHCP Management API",
+            Version = "v1",
+            Description = "Remote Windows DHCP Server management API with scope, reservation, and lease management",
+            Contact = new OpenApiContact
             {
-                Reference = new Microsoft.OpenApi.Models.OpenApiReference
+                Name = "DHCP Management Team",
+                Email = "support@dhcp-mgmt.com"
+            }
+        });
+
+        // JWT Bearer authentication
+        options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+        {
+            Description = "JWT Authorization header using the Bearer scheme. Example: \"Authorization: Bearer {token}\"",
+            Name = "Authorization",
+            In = ParameterLocation.Header,
+            Type = SecuritySchemeType.ApiKey,
+            Scheme = "Bearer"
+        });
+
+        options.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        {
+            new OpenApiSecurityScheme
+            {
+                Reference = new OpenApiReference
                 {
-                    Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme,
+                    Type = ReferenceType.SecurityScheme,
                     Id = "Bearer"
                 }
             },
             Array.Empty<string>()
         }
     });
-    });
 
+        // XML documentation
+        var xmlFile = $"{Assembly.GetExecutingAssembly().GetName().Name}.xml";
+        var xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
+        if (File.Exists(xmlPath))
+        {
+            options.IncludeXmlComments(xmlPath);
+        }
+
+        // Custom operation filters
+        options.OperationFilter<AuthResponsesOperationFilter>();
+    });
 
     // Configuration bindings
     builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("Jwt"));
@@ -199,6 +218,9 @@ try
     builder.Services.AddScoped<IScopeRepository, ScopeRepository>();
     builder.Services.AddScoped<IScopeService, ScopeService>();
 
+    // Register operation filters
+    builder.Services.AddTransient<AuthResponsesOperationFilter>();
+
     var app = builder.Build();
 
     // Configure the HTTP request pipeline.
@@ -238,9 +260,9 @@ finally
     Log.CloseAndFlush();
 }
 
-/// <summary>
-/// Database initialization ve seed data
-/// </summary>
+
+// Database initialization ve seed data
+
 static async Task InitializeDatabaseAsync(WebApplication app)
 {
     using var scope = app.Services.CreateScope();
@@ -267,9 +289,9 @@ static async Task InitializeDatabaseAsync(WebApplication app)
     }
 }
 
-/// <summary>
-/// Seed initial data - roles ve admin user
-/// </summary>
+
+// Seed initial data - roles ve admin user
+
 static async Task SeedDataAsync(ApplicationDbContext context, UserManager<AppUser> userManager, RoleManager<AppRole> roleManager)
 {
     // Create default roles
