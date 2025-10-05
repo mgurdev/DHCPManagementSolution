@@ -3,6 +3,7 @@ using Common.Models;
 using Domain.Entities;
 using Domain.Services;
 using Infrastructure.Data;
+using Infrastructure.Repositories;
 using Infrastructure.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -195,6 +196,8 @@ try
     // Application services
     builder.Services.AddScoped<IJwtService, JwtService>();
     builder.Services.AddScoped<IScopeValidationService, ScopeValidationService>();
+    builder.Services.AddScoped<IScopeRepository, ScopeRepository>();
+    builder.Services.AddScoped<IScopeService, ScopeService>();
 
     var app = builder.Build();
 

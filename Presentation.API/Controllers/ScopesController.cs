@@ -1,11 +1,9 @@
-﻿using Common.Exceptions;
-using Domain.Entities;
-using Domain.Services;
-using Domain.ValueObjects;
-using Infrastructure.Data;
+﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
+using Application.Interfaces;
+using Application.DTOs;
+using Infrastructure.Data;
+using Domain.Entities;
 
 namespace Presentation.API.Controllers
 {
@@ -14,13 +12,18 @@ namespace Presentation.API.Controllers
     [Authorize] // Base authentication required
     public class ScopesController : ControllerBase
     {
-        private readonly ApplicationDbContext _context;
+        private readonly IScopeService _scopeService;
         private readonly ILogger<ScopesController> _logger;
+        private readonly ApplicationDbContext _context;
 
-        public ScopesController(ApplicationDbContext context, ILogger<ScopesController> logger)
+        public ScopesController(
+            IScopeService scopeService,
+            ILogger<ScopesController> logger,
+            ApplicationDbContext context)
         {
-            _context = context;
+            _scopeService = scopeService;
             _logger = logger;
+            _context = context;
         }
 
         /// <summary>
@@ -28,34 +31,40 @@ namespace Presentation.API.Controllers
         /// </summary>
         [HttpGet]
         [Authorize(Policy = "ViewData")]
-        public async Task<IActionResult> GetScopes()
+        public async Task<IActionResult> GetScopes([FromQuery] int? serverId = null, [FromQuery] string? search = null)
         {
-            _logger.LogInformation("Getting scopes list requested by: {User}", User.Identity?.Name);
+            _logger.LogInformation("Getting scopes list. ServerId: {ServerId}, Search: {Search}, User: {User}",
+                serverId, search, User.Identity?.Name);
 
-            var scopes = await _context.Scopes
-                .Include(s => s.Server)
-                .Select(s => new
+            try
+            {
+                IEnumerable<ScopeListDto> scopes;
+
+                if (!string.IsNullOrEmpty(search))
                 {
-                    s.Id,
-                    s.Name,
-                    s.Subnet,
-                    RangeStart = s.RangeStart.Value,
-                    RangeEnd = s.RangeEnd.Value,
-                    s.Description,
-                    s.IsEnabled,
-                    s.CreatedAt,
-                    Server = new
-                    {
-                        s.Server.Id,
-                        s.Server.Name,
-                        s.Server.HostName
-                    },
-                    ReservationCount = s.Reservations.Count,
-                    LeaseCount = s.Leases.Count
-                })
-                .ToListAsync();
+                    scopes = await _scopeService.SearchScopesAsync(search);
+                }
+                else if (serverId.HasValue)
+                {
+                    scopes = await _scopeService.GetScopesByServerAsync(serverId.Value);
+                }
+                else
+                {
+                    scopes = await _scopeService.GetAllScopesAsync();
+                }
 
-            return Ok(scopes);
+                return Ok(new
+                {
+                    data = scopes,
+                    count = scopes.Count(),
+                    highUtilizationCount = scopes.Count(s => s.IsHighlyUtilized)
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error retrieving scopes");
+                return StatusCode(500, new { message = "Scope listesi alınırken hata oluştu" });
+            }
         }
 
         /// <summary>
@@ -65,62 +74,28 @@ namespace Presentation.API.Controllers
         [Authorize(Policy = "ViewData")]
         public async Task<IActionResult> GetScope(int id)
         {
-            var scope = await _context.Scopes
-                .Include(s => s.Server)
-                .Include(s => s.Reservations)
-                .Include(s => s.Leases)
-                .FirstOrDefaultAsync(s => s.Id == id);
+            _logger.LogInformation("Getting scope details: {ScopeId}", id);
 
-            if (scope == null)
+            try
             {
-                return NotFound($"Scope with ID {id} not found");
+                var scope = await _scopeService.GetScopeByIdAsync(id);
+                if (scope == null)
+                {
+                    return NotFound(new { message = $"Scope with ID {id} not found" });
+                }
+
+                return Ok(scope);
             }
-
-            var scopeDto = new
+            catch (Exception ex)
             {
-                scope.Id,
-                scope.Name,
-                scope.Subnet,
-                RangeStart = scope.RangeStart.Value,
-                RangeEnd = scope.RangeEnd.Value,
-                scope.Description,
-                scope.IsEnabled,
-                scope.CreatedAt,
-                scope.LastSyncAt,
-                Server = new
-                {
-                    scope.Server.Id,
-                    scope.Server.Name,
-                    scope.Server.HostName
-                },
-                Reservations = scope.Reservations.Select(r => new
-                {
-                    r.Id,
-                    IPAddress = r.IPAddress.Value,
-                    MACAddress = r.MACAddress.Value,
-                    r.HostName,
-                    r.Description,
-                    r.CreatedAt
-                }),
-                ActiveLeases = scope.Leases.Where(l => !l.IsExpired).Select(l => new
-                {
-                    l.Id,
-                    IPAddress = l.IPAddress.Value,
-                    MACAddress = l.MACAddress.Value,
-                    l.ClientName,
-                    l.Status,
-                    l.LeaseEnd,
-                    IsExpiringSoon = l.IsExpiringSoon
-                })
-            };
-
-            return Ok(scopeDto);
+                _logger.LogError(ex, "Error retrieving scope: {ScopeId}", id);
+                return StatusCode(500, new { message = "Scope detayları alınırken hata oluştu" });
+            }
         }
 
         /// <summary>
         /// Yeni scope oluştur - Sadece Admin
         /// </summary>
-        // CreateScope method'u güncelle (business rules ile)
         [HttpPost]
         [Authorize(Policy = "AdminOnly")]
         public async Task<IActionResult> CreateScope([FromBody] CreateScopeRequest request)
@@ -128,87 +103,52 @@ namespace Presentation.API.Controllers
             _logger.LogInformation("Creating new scope: {ScopeName} by admin: {AdminUser}",
                 request.Name, User.Identity?.Name);
 
-            // Server existence check
-            var server = await _context.DhcpServers.FindAsync(request.ServerId);
-            if (server == null)
-            {
-                return BadRequest(new { message = "Belirtilen DHCP sunucusu bulunamadı" });
-            }
-
-            // Get existing scopes for validation
-            var existingScopes = await _context.Scopes
-                .Where(s => s.ServerId == request.ServerId)
-                .ToListAsync();
-
             try
             {
-                // Create scope using domain factory method (includes validation)
-                var scope = Scope.Create(
-                    serverId: request.ServerId,
-                    name: request.Name,
-                    subnet: request.Subnet,
-                    rangeStart: request.RangeStart,
-                    rangeEnd: request.RangeEnd,
-                    description: request.Description ?? string.Empty,
-                    isEnabled: request.IsEnabled,
-                    leaseDuration: request.LeaseDuration ?? 8
-                );
-
-                // Business rule validations
-                var scopeValidationService = HttpContext.RequestServices.GetRequiredService<IScopeValidationService>();
-
-                // Name uniqueness check
-                if (!scopeValidationService.IsNameUniqueWithinServer(scope.Name, scope.ServerId, existingScopes))
+                var command = new CreateScopeCommand
                 {
-                    return BadRequest(new { message = "Bu sunucuda aynı isimle scope zaten mevcut" });
-                }
+                    ServerId = request.ServerId,
+                    Name = request.Name,
+                    Subnet = request.Subnet,
+                    RangeStart = request.RangeStart,
+                    RangeEnd = request.RangeEnd,
+                    Description = request.Description ?? string.Empty,
+                    IsEnabled = request.IsEnabled,
+                    LeaseDuration = request.LeaseDuration ?? 8,
+                    DnsServer1 = request.DnsServer1,
+                    DnsServer2 = request.DnsServer2,
+                    DefaultGateway = request.DefaultGateway,
+                    CreatedBy = User.Identity?.Name ?? "Unknown"
+                };
 
-                // Overlap check
-                if (await scopeValidationService.HasOverlapWithExistingScopesAsync(scope, existingScopes))
+                var result = await _scopeService.CreateScopeAsync(command);
+
+                if (!result.Success)
                 {
-                    var overlapping = await scopeValidationService.GetOverlappingScopesAsync(scope, existingScopes);
-                    var overlappingNames = string.Join(", ", overlapping.Select(s => s.Name));
-
                     return BadRequest(new
                     {
-                        message = "IP aralığı mevcut scope'larla çakışıyor",
-                        overlappingScopes = overlappingNames
+                        message = result.Message,
+                        errors = result.Errors,
+                        warnings = result.Warnings
                     });
                 }
 
-                _context.Scopes.Add(scope);
-                await _context.SaveChangesAsync();
-
                 // Audit log
-                await LogAuditAsync("SCOPE_CREATED", "Scope", scope.Id.ToString(),
-                    $"Scope created: {scope.Name} ({scope.RangeStart.Value}-{scope.RangeEnd.Value}) on server {server.Name}");
+                await LogAuditAsync("SCOPE_CREATED", "Scope", result.Scope!.Id.ToString(),
+                    $"Scope created: {result.Scope.Name} ({result.Scope.RangeStart}-{result.Scope.RangeEnd}) on server {result.Scope.Server.Name}");
 
-                _logger.LogInformation("Scope created successfully: {ScopeId} - {ScopeName} with range {RangeStart}-{RangeEnd}",
-                    scope.Id, scope.Name, scope.RangeStart.Value, scope.RangeEnd.Value);
-
-                return CreatedAtAction(nameof(GetScope), new { id = scope.Id },
+                return CreatedAtAction(nameof(GetScope), new { id = result.Scope.Id },
                     new
                     {
-                        message = "Scope başarıyla oluşturuldu",
-                        scopeId = scope.Id,
-                        totalIPs = scope.TotalIPCount,
-                        utilizationPercentage = 0.0
+                        message = result.Message,
+                        scope = result.Scope,
+                        warnings = result.Warnings
                     });
             }
-            catch (ValueObjectValidationException ex) // 🎯 Önce daha spesifik olanı!
+            catch (Exception ex)
             {
-                _logger.LogWarning("ValueObject validation failed for scope creation: {Error}", ex.Message);
-                return BadRequest(new
-                {
-                    message = ex.Message,
-                    property = ex.PropertyName,
-                    invalidValue = ex.InvalidValue
-                });
-            }
-            catch (DomainException ex)
-            {
-                _logger.LogWarning("Domain validation failed for scope creation: {Error}", ex.Message);
-                return BadRequest(new { message = ex.Message });
+                _logger.LogError(ex, "Unexpected error during scope creation");
+                return StatusCode(500, new { message = "Scope oluşturulurken beklenmedik hata oluştu" });
             }
         }
 
@@ -219,45 +159,55 @@ namespace Presentation.API.Controllers
         [Authorize(Policy = "AdminOnly")]
         public async Task<IActionResult> UpdateScope(int id, [FromBody] UpdateScopeRequest request)
         {
-            var scope = await _context.Scopes.Include(s => s.Server).FirstOrDefaultAsync(s => s.Id == id);
-            if (scope == null)
-            {
-                return NotFound($"Scope with ID {id} not found");
-            }
-
             _logger.LogInformation("Updating scope: {ScopeId} by admin: {AdminUser}",
                 id, User.Identity?.Name);
 
-            // Update ValueObjects with validation
             try
             {
-                if (!string.IsNullOrEmpty(request.RangeStart))
-                    scope.RangeStart = IPAddress.Create(request.RangeStart);
-                if (!string.IsNullOrEmpty(request.RangeEnd))
-                    scope.RangeEnd = IPAddress.Create(request.RangeEnd);
+                var command = new UpdateScopeCommand
+                {
+                    Id = id,
+                    Name = request.Name,
+                    Subnet = request.Subnet,
+                    RangeStart = request.RangeStart,
+                    RangeEnd = request.RangeEnd,
+                    Description = request.Description,
+                    IsEnabled = request.IsEnabled,
+                    LeaseDuration = request.LeaseDuration,
+                    DnsServer1 = request.DnsServer1,
+                    DnsServer2 = request.DnsServer2,
+                    DefaultGateway = request.DefaultGateway,
+                    UpdatedBy = User.Identity?.Name ?? "Unknown"
+                };
+
+                var result = await _scopeService.UpdateScopeAsync(command);
+
+                if (!result.Success)
+                {
+                    return BadRequest(new
+                    {
+                        message = result.Message,
+                        errors = result.Errors,
+                        warnings = result.Warnings
+                    });
+                }
+
+                // Audit log
+                await LogAuditAsync("SCOPE_UPDATED", "Scope", result.Scope!.Id.ToString(),
+                    $"Scope updated: {result.Scope.Name}");
+
+                return Ok(new
+                {
+                    message = result.Message,
+                    scope = result.Scope,
+                    warnings = result.Warnings
+                });
             }
             catch (Exception ex)
             {
-                return BadRequest(new { message = $"IP adresi formatı hatalı: {ex.Message}" });
+                _logger.LogError(ex, "Unexpected error during scope update");
+                return StatusCode(500, new { message = "Scope güncellenirken beklenmedik hata oluştu" });
             }
-
-            // Update other properties
-            if (!string.IsNullOrEmpty(request.Name))
-                scope.Name = request.Name;
-            if (!string.IsNullOrEmpty(request.Subnet))
-                scope.Subnet = request.Subnet;
-            if (!string.IsNullOrEmpty(request.Description))
-                scope.Description = request.Description;
-
-            scope.IsEnabled = request.IsEnabled;
-
-            await _context.SaveChangesAsync();
-
-            // Audit log
-            await LogAuditAsync("SCOPE_UPDATED", "Scope", scope.Id.ToString(),
-                $"Scope updated: {scope.Name}");
-
-            return Ok(new { message = "Scope başarıyla güncellendi" });
         }
 
         /// <summary>
@@ -267,38 +217,138 @@ namespace Presentation.API.Controllers
         [Authorize(Policy = "AdminOnly")]
         public async Task<IActionResult> DeleteScope(int id)
         {
-            var scope = await _context.Scopes
-                .Include(s => s.Reservations)
-                .Include(s => s.Leases)
-                .FirstOrDefaultAsync(s => s.Id == id);
+            _logger.LogInformation("Deleting scope: {ScopeId} by admin: {AdminUser}",
+                id, User.Identity?.Name);
 
-            if (scope == null)
+            try
             {
-                return NotFound($"Scope with ID {id} not found");
-            }
+                var result = await _scopeService.DeleteScopeAsync(id, User.Identity?.Name ?? "Unknown");
 
-            // Check for active reservations/leases
-            if (scope.Reservations.Any() || scope.Leases.Any(l => !l.IsExpired))
-            {
-                return BadRequest(new
+                if (!result.Success)
                 {
-                    message = "Aktif rezervasyon veya kiralama bulunan scope silinemez",
-                    reservationCount = scope.Reservations.Count,
-                    activeLeaseCount = scope.Leases.Count(l => !l.IsExpired)
+                    if (result.Warnings.Any())
+                    {
+                        return Conflict(new
+                        {
+                            message = result.Message,
+                            errors = result.Errors,
+                            warnings = result.Warnings
+                        });
+                    }
+
+                    return BadRequest(new
+                    {
+                        message = result.Message,
+                        errors = result.Errors
+                    });
+                }
+
+                // Audit log
+                await LogAuditAsync("SCOPE_DELETED", "Scope", id.ToString(),
+                    $"Scope deleted: ID {id}");
+
+                return Ok(new { message = result.Message });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Unexpected error during scope deletion");
+                return StatusCode(500, new { message = "Scope silinirken beklenmedik hata oluştu" });
+            }
+        }
+
+        /// <summary>
+        /// Scope durumunu değiştir (Enable/Disable) - Sadece Admin
+        /// </summary>
+        [HttpPatch("{id:int}/toggle")]
+        [Authorize(Policy = "AdminOnly")]
+        public async Task<IActionResult> ToggleScopeState(int id, [FromBody] ToggleScopeRequest request)
+        {
+            _logger.LogInformation("Toggling scope state: {ScopeId} to {State} by admin: {AdminUser}",
+                id, request.IsEnabled, User.Identity?.Name);
+
+            try
+            {
+                var result = await _scopeService.ToggleScopeStateAsync(id, request.IsEnabled, User.Identity?.Name ?? "Unknown");
+
+                if (!result.Success)
+                {
+                    return BadRequest(new
+                    {
+                        message = result.Message,
+                        errors = result.Errors
+                    });
+                }
+
+                // Audit log
+                await LogAuditAsync("SCOPE_STATE_CHANGED", "Scope", id.ToString(),
+                    $"Scope state changed to: {(request.IsEnabled ? "Enabled" : "Disabled")}");
+
+                return Ok(new
+                {
+                    message = result.Message,
+                    scope = result.Scope
                 });
             }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Unexpected error during scope state toggle");
+                return StatusCode(500, new { message = "Scope durumu değiştirilirken beklenmedik hata oluştu" });
+            }
+        }
 
-            _logger.LogWarning("Deleting scope: {ScopeId} - {ScopeName} by admin: {AdminUser}",
-                id, scope.Name, User.Identity?.Name);
+        /// <summary>
+        /// Scope'taki kullanılabilir IP'leri getir - Admin ve Viewer görebilir
+        /// </summary>
+        [HttpGet("{id:int}/available-ips")]
+        [Authorize(Policy = "ViewData")]
+        public async Task<IActionResult> GetAvailableIPs(int id, [FromQuery] int count = 10)
+        {
+            _logger.LogInformation("Getting available IPs for scope: {ScopeId}, count: {Count}", id, count);
 
-            _context.Scopes.Remove(scope);
-            await _context.SaveChangesAsync();
+            try
+            {
+                var availableIPs = await _scopeService.GetAvailableIPAddressesAsync(id, count);
 
-            // Audit log
-            await LogAuditAsync("SCOPE_DELETED", "Scope", scope.Id.ToString(),
-                $"Scope deleted: {scope.Name}");
+                return Ok(new
+                {
+                    scopeId = id,
+                    availableIPs = availableIPs,
+                    count = availableIPs.Count()
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting available IPs for scope: {ScopeId}", id);
+                return StatusCode(500, new { message = "Kullanılabilir IP'ler alınırken hata oluştu" });
+            }
+        }
 
-            return Ok(new { message = "Scope başarıyla silindi" });
+        /// <summary>
+        /// IP adresinin kullanılabilirliğini kontrol et - Admin ve Viewer kullanabilir
+        /// </summary>
+        [HttpGet("{id:int}/check-ip/{ipAddress}")]
+        [Authorize(Policy = "ViewData")]
+        public async Task<IActionResult> CheckIPAvailability(int id, string ipAddress)
+        {
+            _logger.LogInformation("Checking IP availability: {IPAddress} in scope: {ScopeId}", ipAddress, id);
+
+            try
+            {
+                var isAvailable = await _scopeService.IsIPAddressAvailableAsync(id, ipAddress);
+
+                return Ok(new
+                {
+                    scopeId = id,
+                    ipAddress = ipAddress,
+                    isAvailable = isAvailable,
+                    message = isAvailable ? "IP adresi kullanılabilir" : "IP adresi kullanımda veya geçersiz"
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error checking IP availability: {IPAddress} in scope: {ScopeId}", ipAddress, id);
+                return StatusCode(500, new { message = "IP kontrol edilirken hata oluştu" });
+            }
         }
 
         /// <summary>
@@ -367,6 +417,15 @@ namespace Presentation.API.Controllers
         public string? RangeStart { get; set; }
         public string? RangeEnd { get; set; }
         public string? Description { get; set; }
-        public bool IsEnabled { get; set; } = true;
+        public bool? IsEnabled { get; set; }
+        public int? LeaseDuration { get; set; }
+        public string? DnsServer1 { get; set; }
+        public string? DnsServer2 { get; set; }
+        public string? DefaultGateway { get; set; }
+    }
+
+    public class ToggleScopeRequest
+    {
+        public bool IsEnabled { get; set; }
     }
 }
