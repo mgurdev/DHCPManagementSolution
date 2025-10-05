@@ -104,6 +104,7 @@ namespace Infrastructure.Data
             });
 
             // Scope configuration
+            // Scope configuration (güncel version)
             modelBuilder.Entity<Scope>(entity =>
             {
                 entity.HasKey(e => e.Id);
@@ -111,6 +112,10 @@ namespace Infrastructure.Data
                 entity.Property(e => e.Name).IsRequired().HasMaxLength(100);
                 entity.Property(e => e.Subnet).IsRequired().HasMaxLength(18);
                 entity.Property(e => e.Description).HasMaxLength(500);
+                entity.Property(e => e.ScopeState).HasMaxLength(20);
+                entity.Property(e => e.DnsServer1).HasMaxLength(45);
+                entity.Property(e => e.DnsServer2).HasMaxLength(45);
+                entity.Property(e => e.DefaultGateway).HasMaxLength(45);
 
                 // ValueObject conversions - IPAddress
                 entity.Property(e => e.RangeStart)
@@ -129,13 +134,34 @@ namespace Infrastructure.Data
                     .HasMaxLength(45)
                     .IsRequired();
 
+                // Constraints and validation
+                entity.Property(e => e.LeaseDuration)
+                    .HasDefaultValue(8)
+                    .HasComment("Lease duration in days");
+
                 // Foreign Key relationship
                 entity.HasOne(e => e.Server)
                     .WithMany(s => s.Scopes)
                     .HasForeignKey(e => e.ServerId)
                     .OnDelete(DeleteBehavior.Cascade);
 
-                entity.HasIndex(e => new { e.ServerId, e.Name }).IsUnique();
+                // Unique constraints
+                entity.HasIndex(e => new { e.ServerId, e.Name })
+                    .IsUnique()
+                    .HasDatabaseName("IX_Scopes_ServerId_Name");
+
+                // Performance indexes
+                entity.HasIndex(e => e.IsEnabled)
+                    .HasDatabaseName("IX_Scopes_IsEnabled");
+
+                entity.HasIndex(e => e.ScopeState)
+                    .HasDatabaseName("IX_Scopes_ScopeState");
+
+                entity.HasIndex(e => e.LastSyncAt)
+                    .HasDatabaseName("IX_Scopes_LastSyncAt");
+
+                // Check constraints (SQL Server)
+                entity.HasCheckConstraint("CK_Scopes_LeaseDuration", "LeaseDuration >= 1 AND LeaseDuration <= 999");
             });
 
             // Reservation configuration

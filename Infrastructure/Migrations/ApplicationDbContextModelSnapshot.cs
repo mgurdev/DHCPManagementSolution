@@ -397,16 +397,34 @@ namespace Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("DefaultGateway")
+                        .HasMaxLength(45)
+                        .HasColumnType("nvarchar(45)");
+
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("DnsServer1")
+                        .HasMaxLength(45)
+                        .HasColumnType("nvarchar(45)");
+
+                    b.Property<string>("DnsServer2")
+                        .HasMaxLength(45)
+                        .HasColumnType("nvarchar(45)");
 
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("bit");
 
                     b.Property<DateTime?>("LastSyncAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<int>("LeaseDuration")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(8)
+                        .HasComment("Lease duration in days");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -423,6 +441,11 @@ namespace Infrastructure.Migrations
                         .HasMaxLength(45)
                         .HasColumnType("nvarchar(45)");
 
+                    b.Property<string>("ScopeState")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<int>("ServerId")
                         .HasColumnType("int");
 
@@ -433,10 +456,23 @@ namespace Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ServerId", "Name")
-                        .IsUnique();
+                    b.HasIndex("IsEnabled")
+                        .HasDatabaseName("IX_Scopes_IsEnabled");
 
-                    b.ToTable("Scopes");
+                    b.HasIndex("LastSyncAt")
+                        .HasDatabaseName("IX_Scopes_LastSyncAt");
+
+                    b.HasIndex("ScopeState")
+                        .HasDatabaseName("IX_Scopes_ScopeState");
+
+                    b.HasIndex("ServerId", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Scopes_ServerId_Name");
+
+                    b.ToTable("Scopes", t =>
+                        {
+                            t.HasCheckConstraint("CK_Scopes_LeaseDuration", "LeaseDuration >= 1 AND LeaseDuration <= 999");
+                        });
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<int>", b =>

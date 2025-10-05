@@ -1,14 +1,15 @@
+using Application.Interfaces;
+using Common.Models;
+using Domain.Entities;
+using Domain.Services;
 using Infrastructure.Data;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.AspNetCore.Identity;
+using Infrastructure.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Presentation.API.Middleware;
 using Serilog;
-using Domain.Entities;
-using Application.Interfaces;
-using Infrastructure.Services;
-using Common.Models;
 using System.Text;
 
 // Serilog configuration (en baþta, diðer her þeyden önce)
@@ -193,6 +194,7 @@ try
 
     // Application services
     builder.Services.AddScoped<IJwtService, JwtService>();
+    builder.Services.AddScoped<IScopeValidationService, ScopeValidationService>();
 
     var app = builder.Build();
 

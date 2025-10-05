@@ -1,9 +1,11 @@
-﻿using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.EntityFrameworkCore;
-using Infrastructure.Data;
+﻿using Common.Exceptions;
 using Domain.Entities;
+using Domain.Services;
 using Domain.ValueObjects;
+using Infrastructure.Data;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Presentation.API.Controllers
 {
@@ -118,6 +120,7 @@ namespace Presentation.API.Controllers
         /// <summary>
         /// Yeni scope oluştur - Sadece Admin
         /// </summary>
+        // CreateScope method'u güncelle (business rules ile)
         [HttpPost]
         [Authorize(Policy = "AdminOnly")]
         public async Task<IActionResult> CreateScope([FromBody] CreateScopeRequest request)
@@ -132,50 +135,81 @@ namespace Presentation.API.Controllers
                 return BadRequest(new { message = "Belirtilen DHCP sunucusu bulunamadı" });
             }
 
-            // Name uniqueness check within server
-            var existingScope = await _context.Scopes
-                .AnyAsync(s => s.ServerId == request.ServerId && s.Name == request.Name);
-            if (existingScope)
-            {
-                return BadRequest(new { message = "Bu sunucuda aynı isimle scope zaten mevcut" });
-            }
+            // Get existing scopes for validation
+            var existingScopes = await _context.Scopes
+                .Where(s => s.ServerId == request.ServerId)
+                .ToListAsync();
 
-            // Create ValueObjects with validation
-            IPAddress rangeStart, rangeEnd;
             try
             {
-                rangeStart = IPAddress.Create(request.RangeStart);
-                rangeEnd = IPAddress.Create(request.RangeEnd);
+                // Create scope using domain factory method (includes validation)
+                var scope = Scope.Create(
+                    serverId: request.ServerId,
+                    name: request.Name,
+                    subnet: request.Subnet,
+                    rangeStart: request.RangeStart,
+                    rangeEnd: request.RangeEnd,
+                    description: request.Description ?? string.Empty,
+                    isEnabled: request.IsEnabled,
+                    leaseDuration: request.LeaseDuration ?? 8
+                );
+
+                // Business rule validations
+                var scopeValidationService = HttpContext.RequestServices.GetRequiredService<IScopeValidationService>();
+
+                // Name uniqueness check
+                if (!scopeValidationService.IsNameUniqueWithinServer(scope.Name, scope.ServerId, existingScopes))
+                {
+                    return BadRequest(new { message = "Bu sunucuda aynı isimle scope zaten mevcut" });
+                }
+
+                // Overlap check
+                if (await scopeValidationService.HasOverlapWithExistingScopesAsync(scope, existingScopes))
+                {
+                    var overlapping = await scopeValidationService.GetOverlappingScopesAsync(scope, existingScopes);
+                    var overlappingNames = string.Join(", ", overlapping.Select(s => s.Name));
+
+                    return BadRequest(new
+                    {
+                        message = "IP aralığı mevcut scope'larla çakışıyor",
+                        overlappingScopes = overlappingNames
+                    });
+                }
+
+                _context.Scopes.Add(scope);
+                await _context.SaveChangesAsync();
+
+                // Audit log
+                await LogAuditAsync("SCOPE_CREATED", "Scope", scope.Id.ToString(),
+                    $"Scope created: {scope.Name} ({scope.RangeStart.Value}-{scope.RangeEnd.Value}) on server {server.Name}");
+
+                _logger.LogInformation("Scope created successfully: {ScopeId} - {ScopeName} with range {RangeStart}-{RangeEnd}",
+                    scope.Id, scope.Name, scope.RangeStart.Value, scope.RangeEnd.Value);
+
+                return CreatedAtAction(nameof(GetScope), new { id = scope.Id },
+                    new
+                    {
+                        message = "Scope başarıyla oluşturuldu",
+                        scopeId = scope.Id,
+                        totalIPs = scope.TotalIPCount,
+                        utilizationPercentage = 0.0
+                    });
             }
-            catch (Exception ex)
+            catch (ValueObjectValidationException ex) // 🎯 Önce daha spesifik olanı!
             {
-                return BadRequest(new { message = $"IP adresi formatı hatalı: {ex.Message}" });
+                _logger.LogWarning("ValueObject validation failed for scope creation: {Error}", ex.Message);
+                return BadRequest(new
+                {
+                    message = ex.Message,
+                    property = ex.PropertyName,
+                    invalidValue = ex.InvalidValue
+                });
             }
-
-            var scope = new Scope
+            catch (DomainException ex)
             {
-                ServerId = request.ServerId,
-                Name = request.Name,
-                Subnet = request.Subnet,
-                RangeStart = rangeStart,
-                RangeEnd = rangeEnd,
-                Description = request.Description ?? string.Empty,
-                IsEnabled = request.IsEnabled,
-                CreatedAt = DateTime.UtcNow
-            };
-
-            _context.Scopes.Add(scope);
-            await _context.SaveChangesAsync();
-
-            // Audit log
-            await LogAuditAsync("SCOPE_CREATED", "Scope", scope.Id.ToString(),
-                $"Scope created: {scope.Name} on server {server.Name}");
-
-            _logger.LogInformation("Scope created successfully: {ScopeId} - {ScopeName}",
-                scope.Id, scope.Name);
-
-            return CreatedAtAction(nameof(GetScope), new { id = scope.Id },
-                new { message = "Scope başarıyla oluşturuldu", scopeId = scope.Id });
+                _logger.LogWarning("Domain validation failed for scope creation: {Error}", ex.Message);
+                return BadRequest(new { message = ex.Message });
+            }
         }
 
         /// <summary>
@@ -320,6 +354,10 @@ namespace Presentation.API.Controllers
         public string RangeEnd { get; set; } = string.Empty;
         public string? Description { get; set; }
         public bool IsEnabled { get; set; } = true;
+        public int? LeaseDuration { get; set; } = 8;
+        public string? DnsServer1 { get; set; }
+        public string? DnsServer2 { get; set; }
+        public string? DefaultGateway { get; set; }
     }
 
     public class UpdateScopeRequest
