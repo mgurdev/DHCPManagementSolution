@@ -344,6 +344,17 @@ namespace Infrastructure.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("ClientType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("UnspecifiedClient");
+
+                    b.Property<string>("ConflictReasons")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -367,23 +378,79 @@ namespace Infrastructure.Migrations
                         .HasMaxLength(45)
                         .HasColumnType("nvarchar(45)");
 
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsConflicted")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("LastModifiedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastModifiedBy")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<DateTime?>("LastSeenAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("MACAddress")
                         .IsRequired()
                         .HasMaxLength(17)
                         .HasColumnType("nvarchar(17)");
 
+                    b.Property<string>("ReservationType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("Dhcp");
+
                     b.Property<int>("ScopeId")
                         .HasColumnType("int");
 
+                    b.Property<string>("UserClass")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<string>("VendorClass")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
                     b.HasKey("Id");
 
+                    b.HasIndex("CreatedAt")
+                        .HasDatabaseName("IX_Reservations_CreatedAt");
+
+                    b.HasIndex("HostName")
+                        .HasDatabaseName("IX_Reservations_HostName");
+
+                    b.HasIndex("IPAddress")
+                        .HasDatabaseName("IX_Reservations_IPAddress");
+
+                    b.HasIndex("IsActive")
+                        .HasDatabaseName("IX_Reservations_IsActive");
+
+                    b.HasIndex("LastSeenAt")
+                        .HasDatabaseName("IX_Reservations_LastSeenAt");
+
+                    b.HasIndex("MACAddress")
+                        .HasDatabaseName("IX_Reservations_MACAddress");
+
                     b.HasIndex("ScopeId", "IPAddress")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_Reservations_ScopeId_IPAddress");
 
                     b.HasIndex("ScopeId", "MACAddress")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_Reservations_ScopeId_MACAddress");
 
-                    b.ToTable("Reservations");
+                    b.ToTable("Reservations", t =>
+                        {
+                            t.HasCheckConstraint("CK_Reservations_ClientType", "ClientType IN ('UnspecifiedClient', 'DhcpClient', 'BootpClient')");
+
+                            t.HasCheckConstraint("CK_Reservations_ReservationType", "ReservationType IN ('Dhcp', 'Bootp', 'Both')");
+                        });
                 });
 
             modelBuilder.Entity("Domain.Entities.Scope", b =>

@@ -215,6 +215,7 @@ try
     // Application services
     builder.Services.AddScoped<IJwtService, JwtService>();
     builder.Services.AddScoped<IScopeValidationService, ScopeValidationService>();
+    builder.Services.AddScoped<IReservationValidationService, ReservationValidationService>();
     builder.Services.AddScoped<IScopeRepository, ScopeRepository>();
     builder.Services.AddScoped<IScopeService, ScopeService>();
 
@@ -235,6 +236,22 @@ try
     {
         app.UseSwagger();
         app.UseSwaggerUI();
+
+        // Seed data with ILogger
+        using var scope = app.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var context = services.GetRequiredService<ApplicationDbContext>();
+        var logger = services.GetRequiredService<ILogger<Program>>();
+
+        try
+        {
+            await context.Database.MigrateAsync();
+            await SeedData.SeedAsync(context, logger);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "An error occurred while seeding the database");
+        }
     }
 
     app.UseHttpsRedirection();

@@ -161,10 +161,16 @@ namespace Infrastructure.Data
                     .HasDatabaseName("IX_Scopes_LastSyncAt");
 
                 // Check constraints (SQL Server)
-                entity.HasCheckConstraint("CK_Scopes_LeaseDuration", "LeaseDuration >= 1 AND LeaseDuration <= 999");
+                // ToTable ile check constraint tanımlama (GUNCEL)
+                entity.ToTable(t =>
+                {
+                    t.HasCheckConstraint("CK_Scopes_LeaseDuration",
+                        "LeaseDuration >= 1 AND LeaseDuration <= 999");
+                });
             });
 
             // Reservation configuration
+            // Reservation configuration (enhanced version)
             modelBuilder.Entity<Reservation>(entity =>
             {
                 entity.HasKey(e => e.Id);
@@ -172,6 +178,11 @@ namespace Infrastructure.Data
                 entity.Property(e => e.HostName).HasMaxLength(255);
                 entity.Property(e => e.Description).HasMaxLength(500);
                 entity.Property(e => e.CreatedBy).IsRequired().HasMaxLength(255);
+                entity.Property(e => e.LastModifiedBy).HasMaxLength(255);
+                entity.Property(e => e.ReservationType).HasMaxLength(50).HasDefaultValue("Dhcp");
+                entity.Property(e => e.ClientType).HasMaxLength(50).HasDefaultValue("UnspecifiedClient");
+                entity.Property(e => e.VendorClass).HasMaxLength(255);
+                entity.Property(e => e.UserClass).HasMaxLength(255);
 
                 // ValueObject conversions
                 entity.Property(e => e.IPAddress)
@@ -196,9 +207,43 @@ namespace Infrastructure.Data
                     .HasForeignKey(e => e.ScopeId)
                     .OnDelete(DeleteBehavior.Cascade);
 
-                // Unique constraints
-                entity.HasIndex(e => new { e.ScopeId, e.IPAddress }).IsUnique();
-                entity.HasIndex(e => new { e.ScopeId, e.MACAddress }).IsUnique();
+                // Unique constraints (within scope)
+                entity.HasIndex(e => new { e.ScopeId, e.IPAddress })
+                    .IsUnique()
+                    .HasDatabaseName("IX_Reservations_ScopeId_IPAddress");
+
+                entity.HasIndex(e => new { e.ScopeId, e.MACAddress })
+                    .IsUnique()
+                    .HasDatabaseName("IX_Reservations_ScopeId_MACAddress");
+
+                // Performance indexes
+                entity.HasIndex(e => e.IPAddress)
+                    .HasDatabaseName("IX_Reservations_IPAddress");
+
+                entity.HasIndex(e => e.MACAddress)
+                    .HasDatabaseName("IX_Reservations_MACAddress");
+
+                entity.HasIndex(e => e.HostName)
+                    .HasDatabaseName("IX_Reservations_HostName");
+
+                entity.HasIndex(e => e.IsActive)
+                    .HasDatabaseName("IX_Reservations_IsActive");
+
+                entity.HasIndex(e => e.CreatedAt)
+                    .HasDatabaseName("IX_Reservations_CreatedAt");
+
+                entity.HasIndex(e => e.LastSeenAt)
+                    .HasDatabaseName("IX_Reservations_LastSeenAt");
+
+                // Check constraints
+                entity.ToTable(t =>
+                {
+                    t.HasCheckConstraint("CK_Reservations_ReservationType",
+                        "ReservationType IN ('Dhcp', 'Bootp', 'Both')");
+
+                    t.HasCheckConstraint("CK_Reservations_ClientType",
+                        "ClientType IN ('UnspecifiedClient', 'DhcpClient', 'BootpClient')");
+                });
             });
 
             // Lease configuration
