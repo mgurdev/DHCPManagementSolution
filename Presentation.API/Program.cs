@@ -3,6 +3,7 @@ using Common.Models;
 using Domain.Entities;
 using Domain.Services;
 using Infrastructure.Data;
+using Infrastructure.Helpers;
 using Infrastructure.Repositories;
 using Infrastructure.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -231,7 +232,8 @@ try
     // ========================================
     builder.Services.AddScoped<IScopeService, ScopeService>();
     builder.Services.AddScoped<IReservationService, ReservationService>();
-
+    builder.Services.AddScoped<IBulkImportService, BulkImportService>();
+    builder.Services.AddScoped<CsvParser>();
 
     // ========================================
     // OPERATION FILTERS

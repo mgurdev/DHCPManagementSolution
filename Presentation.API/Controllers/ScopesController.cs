@@ -100,7 +100,6 @@ namespace Presentation.API.Controllers
                     .Take(parameters.PageSize)
                     .ToList();
 
-                // ✅ Doğru kullanım
                 var response = new PaginatedResponse<ScopeListDto>
                 {
                     Success = true,
@@ -375,7 +374,6 @@ namespace Presentation.API.Controllers
                 await LogAuditAsync("SCOPE_DELETED", "Scope", id.ToString(),
                     $"Scope deleted: ID {id}");
 
-                // ✅ Doğru kullanım
                 var response = new ApiResponse
                 {
                     Success = true,
