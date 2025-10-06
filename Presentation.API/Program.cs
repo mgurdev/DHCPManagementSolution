@@ -213,13 +213,29 @@ try
     });
 
     // Application services
+    // ========================================
+    // JWT & VALIDATION SERVICES
+    // ========================================
     builder.Services.AddScoped<IJwtService, JwtService>();
     builder.Services.AddScoped<IScopeValidationService, ScopeValidationService>();
     builder.Services.AddScoped<IReservationValidationService, ReservationValidationService>();
-    builder.Services.AddScoped<IScopeRepository, ScopeRepository>();
-    builder.Services.AddScoped<IScopeService, ScopeService>();
 
-    // Register operation filters
+    // ========================================
+    // INFRASTRUCTURE LAYER - Repositories
+    // ========================================
+    builder.Services.AddScoped<IScopeRepository, ScopeRepository>();
+    builder.Services.AddScoped<IReservationRepository, ReservationRepository>();
+
+    // ========================================
+    // APPLICATION LAYER - Services
+    // ========================================
+    builder.Services.AddScoped<IScopeService, ScopeService>();
+    builder.Services.AddScoped<IReservationService, ReservationService>();
+
+
+    // ========================================
+    // OPERATION FILTERS
+    // ========================================
     builder.Services.AddTransient<AuthResponsesOperationFilter>();
 
     var app = builder.Build();
