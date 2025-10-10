@@ -10,6 +10,7 @@ using Presentation.API.Validation;
 using System.ComponentModel.DataAnnotations;
 using System.Net;
 
+
 namespace Presentation.API.Controllers
 {
     /// <summary>
@@ -418,6 +419,8 @@ namespace Presentation.API.Controllers
                 return StatusCode(500, ApiResponse.ErrorResult("Rezervasyon detayları alınırken beklenmedik hata oluştu"));
             }
         }
+
+
 
         // ... other existing methods (GetReservation, etc.) ...
 

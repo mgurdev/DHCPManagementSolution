@@ -35,5 +35,6 @@ namespace Application.Interfaces
         // Conflict Resolution
         Task<IEnumerable<ReservationDto>> FindConflictingReservationsAsync(int reservationId);
         Task<ReservationOperationResult> ResolveConflictAsync(int reservationId, string resolutionAction, string resolvedBy);
+
     }
 }
