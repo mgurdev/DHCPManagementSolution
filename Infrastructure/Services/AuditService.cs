@@ -1,8 +1,11 @@
-﻿using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
+﻿using Application.DTOs;
 using Application.Interfaces;
 using Domain.Entities;
 using Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using System.Text;
+using System.Text.Json;
 
 namespace Infrastructure.Services
 {
@@ -356,5 +359,421 @@ namespace Infrastructure.Services
                 return stats;
             }
         }
+
+        /// <summary>
+        /// Search audit logs with comprehensive filtering and pagination
+        /// </summary>
+        public async Task<AuditLogSearchResponse> SearchAuditLogsAsync(AuditLogSearchRequest request)
+        {
+            try
+            {
+                var query = _context.AuditLogs.AsQueryable();
+
+                // Apply filters
+                query = ApplyFilters(query, request);
+
+                // Get total count for pagination
+                var totalCount = await query.CountAsync();
+
+                // Apply sorting
+                query = ApplySorting(query, request.SortBy, request.SortDescending);
+
+                // Apply pagination and get results
+                var auditLogs = await query
+                    .Skip(request.Skip)
+                    .Take(request.PageSize)
+                    .Include(a => a.User)
+                    .AsNoTracking() // Performance optimization for read-only queries
+                    .ToListAsync();
+
+                // Map to DTOs
+                var auditLogDtos = auditLogs.Select(MapToDto).ToList();
+
+                // Create response with pagination info
+                var response = AuditLogSearchResponse.Create(auditLogDtos, totalCount, request);
+
+                _logger.LogDebug("Audit log search completed: {TotalCount} results, Page {Page}/{TotalPages}",
+                    totalCount, request.Page, response.TotalPages);
+
+                return response;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error searching audit logs with criteria: {@Request}", request);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Get comprehensive audit statistics
+        /// </summary>
+        public async Task<AuditLogStatsDto> GetAuditStatisticsAsync(DateTime? fromDate = null, DateTime? toDate = null)
+        {
+            try
+            {
+                var from = fromDate ?? DateTime.UtcNow.AddDays(-30);
+                var to = toDate ?? DateTime.UtcNow;
+                var today = DateTime.UtcNow.Date;
+
+                var query = _context.AuditLogs
+                    .Where(a => a.Timestamp >= from && a.Timestamp <= to)
+                    .AsNoTracking();
+
+                var todayQuery = _context.AuditLogs
+                    .Where(a => a.Timestamp >= today && a.Timestamp <= to)
+                    .AsNoTracking();
+
+                var stats = new AuditLogStatsDto
+                {
+                    TotalLogs = await query.CountAsync(),
+                    TodayLogs = await todayQuery.CountAsync(),
+                    SuccessfulActions = await query.CountAsync(a => a.IsSuccess),
+                    FailedActions = await query.CountAsync(a => !a.IsSuccess),
+                    UniqueUsers = await query.Where(a => a.UserId.HasValue)
+                        .Select(a => a.UserId).Distinct().CountAsync(),
+                    SecurityEvents = await query.CountAsync(a => a.IsSecurityEvent),
+                    SlowRequests = await query.CountAsync(a => a.DurationMs > 1000)
+                };
+
+                // Calculate average response time
+                var avgDuration = await query
+                    .Where(a => a.DurationMs.HasValue)
+                    .AverageAsync(a => (double?)a.DurationMs);
+                stats.AverageResponseTime = avgDuration ?? 0;
+
+                // Get top actions
+                stats.TopActions = await query
+                    .GroupBy(a => a.Action)
+                    .Select(g => new { Action = g.Key, Count = g.Count() })
+                    .OrderByDescending(x => x.Count)
+                    .Take(10)
+                    .ToDictionaryAsync(x => x.Action, x => x.Count);
+
+                // Get top users
+                stats.TopUsers = await query
+                    .Where(a => !string.IsNullOrEmpty(a.UserEmail))
+                    .GroupBy(a => a.UserEmail)
+                    .Select(g => new { UserEmail = g.Key, Count = g.Count() })
+                    .OrderByDescending(x => x.Count)
+                    .Take(10)
+                    .ToDictionaryAsync(x => x.UserEmail, x => x.Count);
+
+                // Get hourly activity for last 24 hours
+                var last24h = DateTime.UtcNow.AddHours(-24);
+                var hourlyActivity = await _context.AuditLogs
+                    .Where(a => a.Timestamp >= last24h)
+                    .GroupBy(a => a.Timestamp.Hour)
+                    .Select(g => new { Hour = g.Key, Count = g.Count() })
+                    .ToDictionaryAsync(x => $"{x.Hour:00}:00", x => x.Count);
+
+                stats.HourlyActivity = hourlyActivity;
+
+                return stats;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error calculating audit statistics");
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Export audit logs to specified format
+        /// </summary>
+        public async Task<byte[]> ExportAuditLogsAsync(AuditLogExportRequest request)
+        {
+            try
+            {
+                var query = _context.AuditLogs.AsQueryable();
+                query = ApplyFilters(query, request.SearchCriteria);
+
+                var auditLogs = await query
+                    .OrderByDescending(a => a.Timestamp)
+                    .Take(request.MaxRecords)
+                    .Include(a => a.User)
+                    .AsNoTracking()
+                    .ToListAsync();
+
+                return request.Format.ToUpperInvariant() switch
+                {
+                    "CSV" => ExportToCsv(auditLogs),
+                    "JSON" => ExportToJson(auditLogs),
+                    _ => throw new ArgumentException($"Unsupported export format: {request.Format}")
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error exporting audit logs in format: {Format}", request.Format);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Get recent security events
+        /// </summary>
+        public async Task<IEnumerable<AuditLogDto>> GetSecurityEventsAsync(int maxResults = 100)
+        {
+            try
+            {
+                var securityActions = new[]
+                {
+                    AuditActions.LOGIN_SUCCESS, AuditActions.LOGIN_FAILED, AuditActions.LOGOUT,
+                    AuditActions.UNAUTHORIZED_ACCESS, AuditActions.PERMISSION_DENIED,
+                    AuditActions.PASSWORD_CHANGED, AuditActions.SUSPICIOUS_ACTIVITY
+                };
+
+                var logs = await _context.AuditLogs
+                    .Where(a => securityActions.Contains(a.Action))
+                    .OrderByDescending(a => a.Timestamp)
+                    .Take(maxResults)
+                    .Include(a => a.User)
+                    .AsNoTracking()
+                    .ToListAsync();
+
+                return logs.Select(MapToDto);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting security events");
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Get recent failed actions
+        /// </summary>
+        public async Task<IEnumerable<AuditLogDto>> GetRecentFailuresAsync(int maxResults = 100)
+        {
+            try
+            {
+                var logs = await _context.AuditLogs
+                    .Where(a => !a.IsSuccess)
+                    .OrderByDescending(a => a.Timestamp)
+                    .Take(maxResults)
+                    .Include(a => a.User)
+                    .AsNoTracking()
+                    .ToListAsync();
+
+                return logs.Select(MapToDto);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting recent failures");
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Get slow requests (response time > 1 second)
+        /// </summary>
+        public async Task<IEnumerable<AuditLogDto>> GetSlowRequestsAsync(int maxResults = 100)
+        {
+            try
+            {
+                var logs = await _context.AuditLogs
+                    .Where(a => a.DurationMs > 1000)
+                    .OrderByDescending(a => a.DurationMs)
+                    .Take(maxResults)
+                    .Include(a => a.User)
+                    .AsNoTracking()
+                    .ToListAsync();
+
+                return logs.Select(MapToDto);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting slow requests");
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Get latest audit logs
+        /// </summary>
+        public async Task<IEnumerable<AuditLogDto>> GetLatestLogsAsync(int count = 50)
+        {
+            try
+            {
+                var logs = await _context.AuditLogs
+                    .OrderByDescending(a => a.Timestamp)
+                    .Take(count)
+                    .Include(a => a.User)
+                    .AsNoTracking()
+                    .ToListAsync();
+
+                return logs.Select(MapToDto);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting latest logs");
+                throw;
+            }
+        }
+
+        #region Private Helper Methods
+
+        /// <summary>
+        /// Apply filters to audit log query
+        /// </summary>
+        private IQueryable<AuditLog> ApplyFilters(IQueryable<AuditLog> query, AuditLogSearchRequest request)
+        {
+            // General search term across multiple fields
+            if (!string.IsNullOrWhiteSpace(request.SearchTerm))
+            {
+                var term = request.SearchTerm.ToLower();
+                query = query.Where(a =>
+                    a.UserEmail.ToLower().Contains(term) ||
+                    a.Action.ToLower().Contains(term) ||
+                    a.EntityType.ToLower().Contains(term) ||
+                    a.Details.ToLower().Contains(term) ||
+                    (a.EntityId != null && a.EntityId.ToLower().Contains(term)));
+            }
+
+            // Specific filters
+            if (request.UserId.HasValue)
+                query = query.Where(a => a.UserId == request.UserId);
+
+            if (!string.IsNullOrWhiteSpace(request.Action))
+                query = query.Where(a => a.Action.Contains(request.Action));
+
+            if (!string.IsNullOrWhiteSpace(request.EntityType))
+                query = query.Where(a => a.EntityType.Contains(request.EntityType));
+
+            if (request.IsSuccess.HasValue)
+                query = query.Where(a => a.IsSuccess == request.IsSuccess);
+
+            if (!string.IsNullOrWhiteSpace(request.Severity))
+                query = query.Where(a => a.Severity == request.Severity);
+
+            // Date range filters
+            if (request.FromDate.HasValue)
+                query = query.Where(a => a.Timestamp >= request.FromDate);
+
+            if (request.ToDate.HasValue)
+                query = query.Where(a => a.Timestamp <= request.ToDate);
+
+            return query;
+        }
+
+        /// <summary>
+        /// Apply sorting to audit log query
+        /// </summary>
+        private IQueryable<AuditLog> ApplySorting(IQueryable<AuditLog> query, string sortBy, bool descending)
+        {
+            return sortBy.ToLowerInvariant() switch
+            {
+                "timestamp" => descending ? query.OrderByDescending(a => a.Timestamp) : query.OrderBy(a => a.Timestamp),
+                "user" => descending ? query.OrderByDescending(a => a.UserEmail) : query.OrderBy(a => a.UserEmail),
+                "action" => descending ? query.OrderByDescending(a => a.Action) : query.OrderBy(a => a.Action),
+                "entitytype" => descending ? query.OrderByDescending(a => a.EntityType) : query.OrderBy(a => a.EntityType),
+                "success" => descending ? query.OrderByDescending(a => a.IsSuccess) : query.OrderBy(a => a.IsSuccess),
+                "duration" => descending ? query.OrderByDescending(a => a.DurationMs) : query.OrderBy(a => a.DurationMs),
+                "severity" => descending ? query.OrderByDescending(a => a.Severity) : query.OrderBy(a => a.Severity),
+                _ => query.OrderByDescending(a => a.Timestamp) // Default sort by timestamp
+            };
+        }
+
+        /// <summary>
+        /// Map AuditLog entity to AuditLogDto
+        /// </summary>
+        private AuditLogDto MapToDto(AuditLog auditLog)
+        {
+            return new AuditLogDto
+            {
+                Id = auditLog.Id,
+                UserId = auditLog.UserId,
+                UserEmail = auditLog.UserEmail,
+                Action = auditLog.Action,
+                EntityType = auditLog.EntityType,
+                EntityId = auditLog.EntityId,
+                Details = auditLog.Details,
+                Timestamp = auditLog.Timestamp,
+                IPAddress = auditLog.IPAddress,
+                UserAgent = auditLog.UserAgent,
+                CorrelationId = auditLog.CorrelationId,
+                IsSuccess = auditLog.IsSuccess,
+                ErrorMessage = auditLog.ErrorMessage,
+                Severity = auditLog.Severity,
+                HttpMethod = auditLog.HttpMethod,
+                RequestPath = auditLog.RequestPath,
+                StatusCode = auditLog.StatusCode,
+                DurationMs = auditLog.DurationMs
+            };
+        }
+
+        /// <summary>
+        /// Export audit logs to CSV format
+        /// </summary>
+        private byte[] ExportToCsv(List<AuditLog> logs)
+        {
+            var csv = new StringBuilder();
+
+            // Headers
+            csv.AppendLine("Id,Timestamp,UserEmail,Action,EntityType,EntityId,Details,IsSuccess,Severity,IPAddress,HttpMethod,StatusCode,DurationMs");
+
+            // Data rows
+            foreach (var log in logs)
+            {
+                csv.AppendLine($"{log.Id}," +
+                    $"\"{log.Timestamp:yyyy-MM-dd HH:mm:ss UTC}\"," +
+                    $"\"{EscapeCsv(log.UserEmail)}\"," +
+                    $"\"{EscapeCsv(log.Action)}\"," +
+                    $"\"{EscapeCsv(log.EntityType)}\"," +
+                    $"\"{EscapeCsv(log.EntityId)}\"," +
+                    $"\"{EscapeCsv(log.Details)}\"," +
+                    $"{log.IsSuccess}," +
+                    $"\"{EscapeCsv(log.Severity)}\"," +
+                    $"\"{EscapeCsv(log.IPAddress)}\"," +
+                    $"\"{EscapeCsv(log.HttpMethod)}\"," +
+                    $"{log.StatusCode ?? 0}," +
+                    $"{log.DurationMs ?? 0}");
+            }
+
+            return Encoding.UTF8.GetBytes(csv.ToString());
+        }
+
+        /// <summary>
+        /// Export audit logs to JSON format
+        /// </summary>
+        private byte[] ExportToJson(List<AuditLog> logs)
+        {
+            var exportData = new
+            {
+                ExportInfo = new
+                {
+                    GeneratedAt = DateTime.UtcNow,
+                    RecordCount = logs.Count,
+                    Format = "JSON"
+                },
+                AuditLogs = logs.Select(MapToDto)
+            };
+
+            var options = new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+            };
+
+            var json = JsonSerializer.Serialize(exportData, options);
+            return Encoding.UTF8.GetBytes(json);
+        }
+
+        /// <summary>
+        /// Escape CSV field value
+        /// </summary>
+        private static string EscapeCsv(string? value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return string.Empty;
+
+            return value.Replace("\"", "\"\"");
+        }
+
+        public Task<IEnumerable<AuditLogDto>> GetUserActivityAsync(int userId, int maxResults = 100)
+        {
+            throw new NotImplementedException();
+        }
+
+        #endregion
     }
 }

@@ -4,6 +4,7 @@ using Domain.Entities;
 using Domain.Services;
 using Infrastructure.Data;
 using Infrastructure.Helpers;
+using Infrastructure.Middleware;
 using Infrastructure.Repositories;
 using Infrastructure.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -250,6 +251,9 @@ try
 
     // Request logging
     app.UseMiddleware<RequestLoggingMiddleware>();
+
+    // Add audit middleware
+    app.UseMiddleware<AuditMiddleware>();
 
     if (app.Environment.IsDevelopment())
     {

@@ -54,6 +54,7 @@ namespace Presentation.API.Controllers
                 _logger.LogInformation("Getting scopes with parameters: {@Parameters} by user: {User}",
                     parameters, User.Identity?.Name);
 
+                // Set trace ID for response
                 var traceId = HttpContext.TraceIdentifier;
 
                 IEnumerable<ScopeListDto> scopes;
@@ -97,21 +98,17 @@ namespace Presentation.API.Controllers
                 var totalCount = scopes.Count();
                 var pagedScopes = scopes
                     .Skip((parameters.Page - 1) * parameters.PageSize)
-                    .Take(parameters.PageSize)
-                    .ToList();
+                    .Take(parameters.PageSize);
 
-                var response = new PaginatedResponse<ScopeListDto>
-                {
-                    Success = true,
-                    Message = "Scope listesi başarıyla alındı",
-                    Data = pagedScopes,
-                    Page = parameters.Page,
-                    PageSize = parameters.PageSize,
-                    TotalCount = totalCount,
-                    TotalPages = (int)Math.Ceiling(totalCount / (double)parameters.PageSize),
-                    TraceId = traceId
-                };
+                var response = PaginatedResponse<ScopeListDto>.Success(
+                    pagedScopes,
+                    parameters.Page,
+                    parameters.PageSize,
+                    totalCount,
+                    "Scope listesi başarıyla alındı"
+                );
 
+                response.TraceId = traceId;
                 response.Metadata["highUtilizationCount"] = scopes.Count(s => s.IsHighlyUtilized);
                 response.Metadata["filters"] = new
                 {
@@ -222,12 +219,9 @@ namespace Presentation.API.Controllers
                         ? HttpStatusCode.Conflict
                         : HttpStatusCode.BadRequest;
 
-                    //var response = result.Warnings.Any()
-                    //    ? ApiResponse<ScopeDto>.SuccessWithWarnings(null, result.Message, result.Warnings)
-                    //    : ApiResponse<ScopeDto>.ErrorResult(result.Message, result.Errors);
                     var response = result.Warnings.Any()
-    ? ApiResponse<ScopeDto>.SuccessWithWarnings((ScopeDto?)null, result.Message, result.Warnings)
-    : ApiResponse<ScopeDto>.ErrorResult(result.Message, result.Errors);
+                        ? ApiResponse<ScopeDto>.SuccessWithWarnings(null, result.Message, result.Warnings)
+                        : ApiResponse<ScopeDto>.ErrorResult(result.Message, result.Errors);
 
                     response.TraceId = HttpContext.TraceIdentifier;
                     return StatusCode((int)statusCode, response);
@@ -254,7 +248,16 @@ namespace Presentation.API.Controllers
             }
         }
 
-    
+        /// <summary>
+        /// Update an existing DHCP scope
+        /// </summary>
+        /// <param name="id">Scope ID</param>
+        /// <param name="request">Scope update request</param>
+        /// <returns>Updated scope details</returns>
+        /// <response code="200">Scope updated successfully</response>
+        /// <response code="400">Invalid request data or business rule violation</response>
+        /// <response code="404">Scope not found</response>
+        /// <response code="409">IP range overlap with existing scopes</response>
         [HttpPut("{id:int}")]
         [Authorize(Policy = "AdminOnly")]
         [ProducesResponseType(typeof(ApiResponse<ScopeDto>), (int)HttpStatusCode.OK)]
@@ -374,13 +377,8 @@ namespace Presentation.API.Controllers
                 await LogAuditAsync("SCOPE_DELETED", "Scope", id.ToString(),
                     $"Scope deleted: ID {id}");
 
-                var response = new ApiResponse
-                {
-                    Success = true,
-                    Message = result.Message,
-                    TraceId = HttpContext.TraceIdentifier
-                };
-
+                var response = ApiResponse.Success(result.Message);
+                response.TraceId = HttpContext.TraceIdentifier;
                 return Ok(response);
             }
             catch (Exception ex)

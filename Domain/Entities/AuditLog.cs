@@ -382,6 +382,7 @@ namespace Domain.Entities
         public const string SEARCH_PERFORMED = "SEARCH_PERFORMED";
         public const string REPORT_GENERATED = "REPORT_GENERATED";
         public const string DATA_EXPORTED = "DATA_EXPORTED";
+        public const string AUDIT_LOG_CLEANUP = "AUDIT_LOG_CLEANUP";
 
         // Security Events
         public const string UNAUTHORIZED_ACCESS = "UNAUTHORIZED_ACCESS";
@@ -406,6 +407,7 @@ namespace Domain.Entities
         public const string API = "API";
         public const string BACKUP = "Backup";
         public const string REPORT = "Report";
+        public const string AUDIT_LOG = "AuditLog";
     }
 
     /// <summary>
