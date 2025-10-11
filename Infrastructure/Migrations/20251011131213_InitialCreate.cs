@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Infrastructure.Migrations
 {
     /// <inheritdoc />
-    public partial class IdentityWithIntKeys : Migration
+    public partial class InitialCreate : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -95,11 +95,17 @@ namespace Infrastructure.Migrations
                     Description = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: false),
                     IsEnabled = table.Column<bool>(type: "bit", nullable: false),
                     CreatedAt = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    LastSyncAt = table.Column<DateTime>(type: "datetime2", nullable: true)
+                    LastSyncAt = table.Column<DateTime>(type: "datetime2", nullable: true),
+                    ScopeState = table.Column<string>(type: "nvarchar(20)", maxLength: 20, nullable: false),
+                    LeaseDuration = table.Column<int>(type: "int", nullable: false, defaultValue: 8, comment: "Lease duration in days"),
+                    DnsServer1 = table.Column<string>(type: "nvarchar(45)", maxLength: 45, nullable: true),
+                    DnsServer2 = table.Column<string>(type: "nvarchar(45)", maxLength: 45, nullable: true),
+                    DefaultGateway = table.Column<string>(type: "nvarchar(45)", maxLength: 45, nullable: true)
                 },
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_Scopes", x => x.Id);
+                    table.CheckConstraint("CK_Scopes_LeaseDuration", "LeaseDuration >= 1 AND LeaseDuration <= 999");
                     table.ForeignKey(
                         name: "FK_Scopes_DhcpServers_ServerId",
                         column: x => x.ServerId,
@@ -133,23 +139,42 @@ namespace Infrastructure.Migrations
                 name: "AuditLogs",
                 columns: table => new
                 {
-                    Id = table.Column<int>(type: "int", nullable: false)
+                    Id = table.Column<long>(type: "bigint", nullable: false)
                         .Annotation("SqlServer:Identity", "1, 1"),
                     UserId = table.Column<int>(type: "int", nullable: true),
-                    UserEmail = table.Column<string>(type: "nvarchar(256)", maxLength: 256, nullable: false),
+                    UserEmail = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: false),
                     Action = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
                     EntityType = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-                    EntityId = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-                    Details = table.Column<string>(type: "nvarchar(max)", nullable: false),
-                    IPAddress = table.Column<string>(type: "nvarchar(45)", maxLength: 45, nullable: false),
-                    UserAgent = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: false),
+                    EntityId = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: true),
+                    Details = table.Column<string>(type: "nvarchar(max)", maxLength: 1000, nullable: false),
                     Timestamp = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    IPAddress = table.Column<string>(type: "nvarchar(45)", maxLength: 45, nullable: true),
+                    UserAgent = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true),
+                    SessionId = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: true),
+                    CorrelationId = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: true),
                     IsSuccess = table.Column<bool>(type: "bit", nullable: false),
-                    ErrorMessage = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: false)
+                    ErrorMessage = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: true),
+                    Severity = table.Column<string>(type: "nvarchar(20)", maxLength: 20, nullable: false, defaultValue: "Info"),
+                    Metadata = table.Column<string>(type: "ntext", nullable: true),
+                    DataBefore = table.Column<string>(type: "ntext", nullable: true),
+                    DataAfter = table.Column<string>(type: "ntext", nullable: true),
+                    HttpMethod = table.Column<string>(type: "nvarchar(10)", maxLength: 10, nullable: true),
+                    RequestPath = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true),
+                    StatusCode = table.Column<int>(type: "int", nullable: true),
+                    DurationMs = table.Column<long>(type: "bigint", nullable: true),
+                    AppUserId = table.Column<int>(type: "int", nullable: true)
                 },
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_AuditLogs", x => x.Id);
+                    table.CheckConstraint("CK_AuditLogs_HttpMethod", "HttpMethod IS NULL OR HttpMethod IN ('GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS')");
+                    table.CheckConstraint("CK_AuditLogs_Severity", "Severity IN ('Info', 'Warning', 'Error', 'Critical', 'Debug')");
+                    table.CheckConstraint("CK_AuditLogs_StatusCode", "StatusCode IS NULL OR (StatusCode >= 100 AND StatusCode <= 599)");
+                    table.ForeignKey(
+                        name: "FK_AuditLogs_Users_AppUserId",
+                        column: x => x.AppUserId,
+                        principalTable: "Users",
+                        principalColumn: "Id");
                     table.ForeignKey(
                         name: "FK_AuditLogs_Users_UserId",
                         column: x => x.UserId,
@@ -281,11 +306,23 @@ namespace Infrastructure.Migrations
                     HostName = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: false),
                     Description = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: false),
                     CreatedBy = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: false),
-                    CreatedAt = table.Column<DateTime>(type: "datetime2", nullable: false)
+                    CreatedAt = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    LastModifiedAt = table.Column<DateTime>(type: "datetime2", nullable: true),
+                    LastModifiedBy = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: true),
+                    ReservationType = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false, defaultValue: "Dhcp"),
+                    ClientType = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false, defaultValue: "UnspecifiedClient"),
+                    IsActive = table.Column<bool>(type: "bit", nullable: false),
+                    LastSeenAt = table.Column<DateTime>(type: "datetime2", nullable: true),
+                    VendorClass = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: true),
+                    UserClass = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: true),
+                    IsConflicted = table.Column<bool>(type: "bit", nullable: false),
+                    ConflictReasons = table.Column<string>(type: "nvarchar(max)", nullable: false)
                 },
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_Reservations", x => x.Id);
+                    table.CheckConstraint("CK_Reservations_ClientType", "ClientType IN ('UnspecifiedClient', 'DhcpClient', 'BootpClient')");
+                    table.CheckConstraint("CK_Reservations_ReservationType", "ReservationType IN ('Dhcp', 'Bootp', 'Both')");
                     table.ForeignKey(
                         name: "FK_Reservations_Scopes_ScopeId",
                         column: x => x.ScopeId,
@@ -300,14 +337,59 @@ namespace Infrastructure.Migrations
                 column: "Action");
 
             migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_Action_Timestamp",
+                table: "AuditLogs",
+                columns: new[] { "Action", "Timestamp" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_AppUserId",
+                table: "AuditLogs",
+                column: "AppUserId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_CorrelationId",
+                table: "AuditLogs",
+                column: "CorrelationId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_EntityId",
+                table: "AuditLogs",
+                column: "EntityId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_EntityType",
+                table: "AuditLogs",
+                column: "EntityType");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_AuditLogs_EntityType_EntityId",
                 table: "AuditLogs",
                 columns: new[] { "EntityType", "EntityId" });
 
             migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_IsSuccess",
+                table: "AuditLogs",
+                column: "IsSuccess");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_IsSuccess_Timestamp",
+                table: "AuditLogs",
+                columns: new[] { "IsSuccess", "Timestamp" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_Severity",
+                table: "AuditLogs",
+                column: "Severity");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_AuditLogs_Timestamp",
                 table: "AuditLogs",
                 column: "Timestamp");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_Timestamp_UserId",
+                table: "AuditLogs",
+                columns: new[] { "Timestamp", "UserId" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_AuditLogs_UserId",
@@ -342,6 +424,36 @@ namespace Infrastructure.Migrations
                 columns: new[] { "ScopeId", "Status" });
 
             migrationBuilder.CreateIndex(
+                name: "IX_Reservations_CreatedAt",
+                table: "Reservations",
+                column: "CreatedAt");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Reservations_HostName",
+                table: "Reservations",
+                column: "HostName");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Reservations_IPAddress",
+                table: "Reservations",
+                column: "IPAddress");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Reservations_IsActive",
+                table: "Reservations",
+                column: "IsActive");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Reservations_LastSeenAt",
+                table: "Reservations",
+                column: "LastSeenAt");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Reservations_MACAddress",
+                table: "Reservations",
+                column: "MACAddress");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_Reservations_ScopeId_IPAddress",
                 table: "Reservations",
                 columns: new[] { "ScopeId", "IPAddress" },
@@ -369,6 +481,21 @@ namespace Infrastructure.Migrations
                 column: "NormalizedName",
                 unique: true,
                 filter: "[NormalizedName] IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Scopes_IsEnabled",
+                table: "Scopes",
+                column: "IsEnabled");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Scopes_LastSyncAt",
+                table: "Scopes",
+                column: "LastSyncAt");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Scopes_ScopeState",
+                table: "Scopes",
+                column: "ScopeState");
 
             migrationBuilder.CreateIndex(
                 name: "IX_Scopes_ServerId_Name",

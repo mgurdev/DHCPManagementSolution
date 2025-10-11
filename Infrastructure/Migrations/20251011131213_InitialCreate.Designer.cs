@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20251006144220_EnhancedReservationEntityv1")]
-    partial class EnhancedReservationEntityv1
+    [Migration("20251011131213_InitialCreate")]
+    partial class InitialCreate
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -178,23 +178,39 @@ namespace Infrastructure.Migrations
 
             modelBuilder.Entity("Domain.Entities.AuditLog", b =>
                 {
-                    b.Property<int>("Id")
+                    b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+                        .HasColumnType("bigint");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
 
                     b.Property<string>("Action")
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<int?>("AppUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CorrelationId")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("DataAfter")
+                        .HasColumnType("ntext");
+
+                    b.Property<string>("DataBefore")
+                        .HasColumnType("ntext");
+
                     b.Property<string>("Details")
                         .IsRequired()
+                        .HasMaxLength(1000)
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<long?>("DurationMs")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("EntityId")
-                        .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
@@ -204,45 +220,104 @@ namespace Infrastructure.Migrations
                         .HasColumnType("nvarchar(100)");
 
                     b.Property<string>("ErrorMessage")
-                        .IsRequired()
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
 
+                    b.Property<string>("HttpMethod")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
                     b.Property<string>("IPAddress")
-                        .IsRequired()
                         .HasMaxLength(45)
                         .HasColumnType("nvarchar(45)");
 
                     b.Property<bool>("IsSuccess")
                         .HasColumnType("bit");
 
+                    b.Property<string>("Metadata")
+                        .HasColumnType("ntext");
+
+                    b.Property<string>("RequestPath")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("SessionId")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Severity")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Info");
+
+                    b.Property<int?>("StatusCode")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("Timestamp")
                         .HasColumnType("datetime2");
 
                     b.Property<string>("UserAgent")
-                        .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
                     b.Property<string>("UserEmail")
                         .IsRequired()
-                        .HasMaxLength(256)
-                        .HasColumnType("nvarchar(256)");
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
 
                     b.Property<int?>("UserId")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Action");
+                    b.HasIndex("Action")
+                        .HasDatabaseName("IX_AuditLogs_Action");
 
-                    b.HasIndex("Timestamp");
+                    b.HasIndex("AppUserId");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("CorrelationId")
+                        .HasDatabaseName("IX_AuditLogs_CorrelationId");
 
-                    b.HasIndex("EntityType", "EntityId");
+                    b.HasIndex("EntityId")
+                        .HasDatabaseName("IX_AuditLogs_EntityId");
 
-                    b.ToTable("AuditLogs");
+                    b.HasIndex("EntityType")
+                        .HasDatabaseName("IX_AuditLogs_EntityType");
+
+                    b.HasIndex("IsSuccess")
+                        .HasDatabaseName("IX_AuditLogs_IsSuccess");
+
+                    b.HasIndex("Severity")
+                        .HasDatabaseName("IX_AuditLogs_Severity");
+
+                    b.HasIndex("Timestamp")
+                        .HasDatabaseName("IX_AuditLogs_Timestamp");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_AuditLogs_UserId");
+
+                    b.HasIndex("Action", "Timestamp")
+                        .HasDatabaseName("IX_AuditLogs_Action_Timestamp");
+
+                    b.HasIndex("EntityType", "EntityId")
+                        .HasDatabaseName("IX_AuditLogs_EntityType_EntityId");
+
+                    b.HasIndex("IsSuccess", "Timestamp")
+                        .HasDatabaseName("IX_AuditLogs_IsSuccess_Timestamp");
+
+                    b.HasIndex("Timestamp", "UserId")
+                        .HasDatabaseName("IX_AuditLogs_Timestamp_UserId");
+
+                    b.ToTable("AuditLogs", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AuditLogs_HttpMethod", "HttpMethod IS NULL OR HttpMethod IN ('GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS')");
+
+                            t.HasCheckConstraint("CK_AuditLogs_Severity", "Severity IN ('Info', 'Warning', 'Error', 'Critical', 'Debug')");
+
+                            t.HasCheckConstraint("CK_AuditLogs_StatusCode", "StatusCode IS NULL OR (StatusCode >= 100 AND StatusCode <= 599)");
+                        });
                 });
 
             modelBuilder.Entity("Domain.Entities.DhcpServer", b =>
@@ -650,8 +725,12 @@ namespace Infrastructure.Migrations
 
             modelBuilder.Entity("Domain.Entities.AuditLog", b =>
                 {
-                    b.HasOne("Domain.Entities.AppUser", "User")
+                    b.HasOne("Domain.Entities.AppUser", null)
                         .WithMany("AuditLogs")
+                        .HasForeignKey("AppUserId");
+
+                    b.HasOne("Domain.Entities.AppUser", "User")
+                        .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.SetNull);
 

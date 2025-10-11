@@ -283,6 +283,92 @@ namespace Infrastructure.Data
                 entity.HasIndex(e => new { e.ScopeId, e.Status });
             });
 
+            // AuditLog entity configuration 
+            modelBuilder.Entity<AuditLog>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Id).ValueGeneratedOnAdd();
+
+                // Required fields
+                entity.Property(e => e.Action).IsRequired().HasMaxLength(100);
+                entity.Property(e => e.EntityType).IsRequired().HasMaxLength(100);
+                entity.Property(e => e.UserEmail).HasMaxLength(255);
+                entity.Property(e => e.Details).HasMaxLength(1000);
+                entity.Property(e => e.ErrorMessage).HasMaxLength(1000);
+                entity.Property(e => e.Severity).HasMaxLength(20).HasDefaultValue("Info");
+
+                // Optional fields
+                entity.Property(e => e.EntityId).HasMaxLength(100);
+                entity.Property(e => e.IPAddress).HasMaxLength(45); // IPv6 support
+                entity.Property(e => e.UserAgent).HasMaxLength(500);
+                entity.Property(e => e.SessionId).HasMaxLength(100);
+                entity.Property(e => e.CorrelationId).HasMaxLength(100);
+                entity.Property(e => e.HttpMethod).HasMaxLength(10);
+                entity.Property(e => e.RequestPath).HasMaxLength(500);
+
+                // JSON fields for flexible data storage
+                entity.Property(e => e.Metadata).HasColumnType("ntext");
+                entity.Property(e => e.DataBefore).HasColumnType("ntext");
+                entity.Property(e => e.DataAfter).HasColumnType("ntext");
+
+                // Foreign key relationship (optional)
+                entity.HasOne(e => e.User)
+                    .WithMany()
+                    .HasForeignKey(e => e.UserId)
+                    .OnDelete(DeleteBehavior.SetNull);
+
+                // Performance indexes
+                entity.HasIndex(e => e.Timestamp)
+                    .HasDatabaseName("IX_AuditLogs_Timestamp");
+
+                entity.HasIndex(e => e.UserId)
+                    .HasDatabaseName("IX_AuditLogs_UserId");
+
+                entity.HasIndex(e => e.Action)
+                    .HasDatabaseName("IX_AuditLogs_Action");
+
+                entity.HasIndex(e => e.EntityType)
+                    .HasDatabaseName("IX_AuditLogs_EntityType");
+
+                entity.HasIndex(e => e.EntityId)
+                    .HasDatabaseName("IX_AuditLogs_EntityId");
+
+                entity.HasIndex(e => new { e.EntityType, e.EntityId })
+                    .HasDatabaseName("IX_AuditLogs_EntityType_EntityId");
+
+                entity.HasIndex(e => e.IsSuccess)
+                    .HasDatabaseName("IX_AuditLogs_IsSuccess");
+
+                entity.HasIndex(e => e.Severity)
+                    .HasDatabaseName("IX_AuditLogs_Severity");
+
+                entity.HasIndex(e => e.CorrelationId)
+                    .HasDatabaseName("IX_AuditLogs_CorrelationId");
+
+                // Composite indexes for common queries
+                entity.HasIndex(e => new { e.Timestamp, e.UserId })
+                    .HasDatabaseName("IX_AuditLogs_Timestamp_UserId");
+
+                entity.HasIndex(e => new { e.Action, e.Timestamp })
+                    .HasDatabaseName("IX_AuditLogs_Action_Timestamp");
+
+                entity.HasIndex(e => new { e.IsSuccess, e.Timestamp })
+                    .HasDatabaseName("IX_AuditLogs_IsSuccess_Timestamp");
+
+                // Check constraints for data integrity
+                entity.ToTable("AuditLogs", t =>
+                {
+                    t.HasCheckConstraint("CK_AuditLogs_Severity",
+                        "Severity IN ('Info', 'Warning', 'Error', 'Critical', 'Debug')");
+
+                    t.HasCheckConstraint("CK_AuditLogs_HttpMethod",
+                        "HttpMethod IS NULL OR HttpMethod IN ('GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS')");
+
+                    t.HasCheckConstraint("CK_AuditLogs_StatusCode",
+                        "StatusCode IS NULL OR (StatusCode >= 100 AND StatusCode <= 599)");
+                });
+            });
+
             // Apply any additional configurations from separate files
             modelBuilder.ApplyConfigurationsFromAssembly(Assembly.GetExecutingAssembly());
         }

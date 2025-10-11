@@ -100,7 +100,9 @@ namespace Presentation.API.Controllers
                     response.Warnings = result.Warnings;
                     response.TraceId = HttpContext.TraceIdentifier;
                     response.Metadata["conflictDetails"] = result.ConflictDetails;
-                    response.Metadata["suggestedAlternativeIP"] = result.SuggestedAlternativeIP;
+                    //response.Metadata["suggestedAlternativeIP"] = result.SuggestedAlternativeIP;
+                    // Eğer SuggestedAlternativeIP null ise, metadata'ya boş bir string ata
+                    response.Metadata["suggestedAlternativeIP"] = result.SuggestedAlternativeIP ?? string.Empty;
 
                     return StatusCode((int)statusCode, response);
                 }
@@ -305,7 +307,9 @@ namespace Presentation.API.Controllers
 
                 response.TraceId = HttpContext.TraceIdentifier;
                 response.Metadata["totalResults"] = history.Count();
-                response.Metadata["scopeFilter"] = scopeId;
+                //response.Metadata["scopeFilter"] = scopeId;
+                // Eğer scopeId null ise, metadata'ya -1 değerini ata (veya "All" gibi bir metin)
+                response.Metadata["scopeFilter"] = scopeId ?? -1;
 
                 return Ok(response);
             }

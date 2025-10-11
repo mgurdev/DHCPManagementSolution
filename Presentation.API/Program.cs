@@ -220,6 +220,7 @@ try
     builder.Services.AddScoped<IJwtService, JwtService>();
     builder.Services.AddScoped<IScopeValidationService, ScopeValidationService>();
     builder.Services.AddScoped<IReservationValidationService, ReservationValidationService>();
+    builder.Services.AddScoped<IAuditService, AuditService>();
 
     // ========================================
     // INFRASTRUCTURE LAYER - Repositories
